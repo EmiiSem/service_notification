@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notification Service</title>
+  <style>
+    :root {
+      --paper: #f3efe4;
+      --card: #fffdf8;
+      --ink: #1c1914;
+      --muted: #6d675c;
+      --line: #ddd4c3;
+      --stamp: #d85a2a;
+      --ok: #1d7a3a;
+      --ok-bg: #e5f5e8;
+      --bad: #a33b24;
+      --bad-bg: #fde8e2;
+      --wait: #8a6d3b;
+      --wait-bg: #f6edd9;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        linear-gradient(180deg, rgba(216, 90, 42, 0.08), transparent 220px),
+        var(--paper);
+      color: var(--ink);
+      font: 16px/1.5 "Segoe UI", "Helvetica Neue", sans-serif;
+    }
+
+    main {
+      width: min(760px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 48px 0 64px;
+    }
+
+    .kicker {
+      margin: 0 0 8px;
+      color: var(--stamp);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: Georgia, "Iowan Old Style", serif;
+      font-size: clamp(36px, 6vw, 52px);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 0.95;
+    }
+
+    .lead {
+      max-width: 46ch;
+      margin: 16px 0 0;
+      color: var(--muted);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 32px 0 12px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 10px 16px;
+      background: var(--ink);
+      color: var(--paper);
+      font: inherit;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    button:hover { background: #000; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+
+    .meta {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .cards {
+      display: grid;
+      gap: 12px;
+    }
+
+    article {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 16px;
+      padding: 16px 18px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+
+    p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .badge {
+      align-self: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--wait-bg);
+      color: var(--wait);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    article.ok .badge { background: var(--ok-bg); color: var(--ok); }
+    article.bad .badge { background: var(--bad-bg); color: var(--bad); }
+
+    .error {
+      grid-column: 1 / -1;
+      margin-top: 8px;
+      color: var(--bad);
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    details {
+      margin-top: 20px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    pre {
+      overflow: auto;
+      margin: 8px 0 0;
+      padding: 14px;
+      background: var(--ink);
+      color: #f6f1e6;
+      border-radius: 12px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">Проверка окружения</p>
+    <h1>Notification Service</h1>
+    <p class="lead">Контейнеры API, PostgreSQL и Redis.</p>
+
+    <div class="toolbar">
+      <button id="refresh" type="button">Проверить снова</button>
+      <span class="meta" id="when">ещё не проверяли</span>
+    </div>
+
+    <section class="cards">
+      <article id="card-api">
+        <h2>API</h2>
+        <p>FastAPI на порту 8000, <code>GET /health</code></p>
+        <span class="badge">ждём</span>
+      </article>
+      <article id="card-postgres">
+        <h2>PostgreSQL</h2>
+        <p>Сюда ляжет история отправок.</p>
+        <span class="badge">ждём</span>
+      </article>
+      <article id="card-redis">
+        <h2>Redis</h2>
+        <p>Очередь задач. Запрос клиенту вернётся сразу, отправка пойдёт в фоне.</p>
+        <span class="badge">ждём</span>
+      </article>
+    </section>
+
+    <details>
+      <summary>Ответ /health</summary>
+      <pre id="raw">—</pre>
+    </details>
+  </main>
+  <script>
+    const refresh = document.querySelector("#refresh");
+    const when = document.querySelector("#when");
+    const raw = document.querySelector("#raw");
+
+    function paint(id, ok, error) {
+      const card = document.querySelector(id);
+      card.classList.remove("ok", "bad");
+      card.classList.add(ok ? "ok" : "bad");
+      card.querySelector(".badge").textContent = ok ? "доступен" : "нет связи";
+      let node = card.querySelector(".error");
+      if (!ok && error) {
+        if (!node) {
+          node = document.createElement("div");
+          node.className = "error";
+          card.append(node);
+        }
+        node.textContent = error;
+      } else if (node) {
+        node.remove();
+      }
+    }
+
+    async function check() {
+      refresh.disabled = true;
+      const started = performance.now();
+      try {
+        const response = await fetch("/health");
+        const data = await response.json();
+        const ms = Math.round(performance.now() - started);
+        paint("#card-api", true);
+        paint("#card-postgres", data.postgres.ok, data.postgres.error);
+        paint("#card-redis", data.redis.ok, data.redis.error);
+        raw.textContent = JSON.stringify(data, null, 2);
+        when.textContent = "ответ за " + ms + " мс";
+      } catch (error) {
+        paint("#card-api", false, String(error));
+        paint("#card-postgres", false, "API не ответил");
+        paint("#card-redis", false, "API не ответил");
+        raw.textContent = String(error);
+        when.textContent = "нет ответа";
+      } finally {
+        refresh.disabled = false;
+      }
+    }
+
+    refresh.addEventListener("click", check);
+    check();
+  </script>
+</body>
+</html>
