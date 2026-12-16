@@ -152,13 +152,84 @@
       border-radius: 12px;
       font-size: 12px;
     }
+
+    h3 {
+      margin: 36px 0 8px;
+      font-family: Georgia, "Iowan Old Style", serif;
+      font-size: 28px;
+      font-weight: 600;
+    }
+
+    form, .log {
+      display: grid;
+      gap: 12px;
+    }
+
+    label {
+      display: grid;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    input, select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    textarea { min-height: 88px; resize: vertical; }
+
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+    }
+
+    .check input { width: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      font-size: 13px;
+    }
+
+    th { color: var(--muted); font-weight: 600; }
+
+    td .row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+    td button, .ghost {
+      padding: 6px 10px;
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .stats { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 12px; }
+    .stats strong { display: block; font-size: 22px; }
   </style>
 </head>
 <body>
   <main>
     <p class="kicker">Проверка окружения</p>
     <h1>Notification Service</h1>
-    <p class="lead">Контейнеры API, PostgreSQL и Redis.</p>
+    <p class="lead">Заявка принимается сразу. Письмо и Telegram уходят в фоне, SMS и Push пока отвечают локальной заглушкой.</p>
 
     <div class="toolbar">
       <button id="refresh" type="button">Проверить снова</button>
@@ -181,12 +252,62 @@
         <p>Очередь задач. Запрос клиенту вернётся сразу, отправка пойдёт в фоне.</p>
         <span class="badge">ждём</span>
       </article>
+      <article id="card-worker">
+        <h2>Воркер</h2>
+        <p>Arq забирает заявку из Redis и зовёт канал.</p>
+        <span class="badge">ждём</span>
+      </article>
     </section>
+
+    <p class="meta" id="retries">Паузы повтора появятся после проверки.</p>
 
     <details>
       <summary>Ответ /health</summary>
       <pre id="raw">—</pre>
     </details>
+
+    <h3>Отправка</h3>
+    <p class="lead">Ключи лежат в <code>.env</code>: <code>NOTIFICATION_API_KEY</code> и <code>WEBHOOK_SECRET</code>. Пароль почты и токен бота в страницу не вшиты.</p>
+    <form id="desk">
+      <label>Ключ API
+        <input id="api-key" autocomplete="off" value="dev-notify-key">
+      </label>
+      <label>Секрет webhook
+        <input id="hook-secret" autocomplete="off" value="dev-webhook-secret">
+      </label>
+      <button id="connect" type="button">Подключить</button>
+      <label>Канал
+        <select id="channel" disabled></select>
+      </label>
+      <label>Шаблон
+        <select id="template" disabled></select>
+      </label>
+      <p class="meta" id="template-hint"></p>
+      <label>Получатель
+        <input id="recipient" disabled placeholder="адрес, номер, chat_id или токен">
+      </label>
+      <label>Данные шаблона, JSON
+        <textarea id="payload" disabled>{"text": "Проверка сервиса"}</textarea>
+      </label>
+      <label>Ключ идемпотентности, необязательно
+        <input id="idem" disabled>
+      </label>
+      <label class="check">
+        <input id="simulate" type="checkbox" disabled>
+        Сымитировать сбой провайдера
+      </label>
+      <button id="send" type="submit" disabled>Поставить в очередь</button>
+    </form>
+    <p class="meta" id="form-note"></p>
+    <pre id="result">—</pre>
+
+    <h3>История</h3>
+    <div class="stats" id="stats"></div>
+    <div class="toolbar">
+      <button id="reload-log" type="button" disabled>Обновить журнал</button>
+      <span class="meta" id="log-meta"></span>
+    </div>
+    <div id="log"></div>
   </main>
   <script>
     const refresh = document.querySelector("#refresh");
@@ -221,12 +342,20 @@
         paint("#card-api", true);
         paint("#card-postgres", data.postgres.ok, data.postgres.error);
         paint("#card-redis", data.redis.ok, data.redis.error);
+        paint("#card-worker", Boolean(data.worker && data.worker.ok), data.worker && data.worker.error);
+        const pauses = (data.retry_seconds || []).map(function (seconds) {
+          return seconds % 60 === 0 ? seconds / 60 + " мин" : seconds + " с";
+        });
+        document.querySelector("#retries").textContent = pauses.length
+          ? "Если канал временно недоступен, повторы через " + pauses.join(", ") + ", затем мёртвая очередь."
+          : "";
         raw.textContent = JSON.stringify(data, null, 2);
         when.textContent = "ответ за " + ms + " мс";
       } catch (error) {
         paint("#card-api", false, String(error));
         paint("#card-postgres", false, "API не ответил");
         paint("#card-redis", false, "API не ответил");
+        paint("#card-worker", false, "API не ответил");
         raw.textContent = String(error);
         when.textContent = "нет ответа";
       } finally {
@@ -236,6 +365,265 @@
 
     refresh.addEventListener("click", check);
     check();
+
+    const STATUS = {
+      accepted: "принята",
+      sending: "отправляется",
+      sent: "отправлена",
+      retry: "повтор",
+      dead: "мёртвая очередь",
+      delivered: "доставлена",
+      opened: "открыта",
+      bounced: "отказ"
+    };
+    const keyInput = document.querySelector("#api-key");
+    const secretInput = document.querySelector("#hook-secret");
+    const channelSelect = document.querySelector("#channel");
+    const templateSelect = document.querySelector("#template");
+    const hint = document.querySelector("#template-hint");
+    const note = document.querySelector("#form-note");
+    const result = document.querySelector("#result");
+    const logRoot = document.querySelector("#log");
+    let templates = [];
+    let channels = [];
+
+    function headers(secret) {
+      const value = secret ? secretInput.value.trim() : keyInput.value.trim();
+      const name = secret ? "X-Webhook-Secret" : "X-API-Key";
+      const bag = {"Content-Type": "application/json"};
+      bag[name] = value;
+      return bag;
+    }
+
+    async function readJson(response) {
+      const data = await response.json().catch(function () { return {}; });
+      if (!response.ok) {
+        throw new Error(data.detail || response.statusText);
+      }
+      return data;
+    }
+
+    function selectedTemplate() {
+      return templates.find(function (item) { return item.id === templateSelect.value; });
+    }
+
+    function showTemplate() {
+      const item = selectedTemplate();
+      if (!item) {
+        hint.textContent = "";
+        return;
+      }
+      const channel = channels.find(function (row) { return row.channel === item.channel; });
+      const mode = channel ? channel.mode === "stub" ? "заглушка" : "живой канал" : "";
+      hint.textContent = mode + ". Тема: " + (item.subject || "—") + ". Текст: " + item.body;
+    }
+
+    function fillTemplates() {
+      const channel = channelSelect.value;
+      const matched = templates.filter(function (item) { return item.channel === channel; });
+      templateSelect.replaceChildren();
+      matched.forEach(function (item) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.id;
+        templateSelect.append(option);
+      });
+      showTemplate();
+      const placeholders = {
+        email: "name@mail.ru",
+        sms: "+79990000000",
+        push: "svcnote-emi-4k9m2qx7",
+        telegram: "944691626"
+      };
+      document.querySelector("#recipient").placeholder = placeholders[channel] || "получатель";
+    }
+
+    function setBusy(enabled) {
+      ["channel", "template", "recipient", "payload", "idem", "simulate", "send", "reload-log"].forEach(function (id) {
+        document.querySelector("#" + id).disabled = !enabled;
+      });
+    }
+
+    function renderStats(data) {
+      const root = document.querySelector("#stats");
+      root.replaceChildren();
+      [
+        ["Всего", data.total],
+        ["Писем открыто", data.email_opened],
+        ["SMS доставлено", data.sms_delivered],
+        ["Мёртвая очередь", data.dead]
+      ].forEach(function (pair) {
+        const block = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = String(pair[1]);
+        const label = document.createElement("span");
+        label.className = "meta";
+        label.textContent = pair[0];
+        block.append(strong, label);
+        root.append(block);
+      });
+    }
+
+    function actionButton(label, onClick) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    function renderLogs(items) {
+      const table = document.createElement("table");
+      const head = document.createElement("tr");
+      ["Когда", "Канал", "Получатель", "Статус"].forEach(function (name) {
+        const cell = document.createElement("th");
+        cell.textContent = name;
+        head.append(cell);
+      });
+      table.append(head);
+      items.forEach(function (item) {
+        const row = document.createElement("tr");
+        [item.created_at, item.channel, item.recipient].forEach(function (value) {
+          const cell = document.createElement("td");
+          cell.textContent = value || "—";
+          row.append(cell);
+        });
+        const status = document.createElement("td");
+        status.textContent = (STATUS[item.status] || item.status) + " · попытка " + item.attempt;
+        if (item.error_message) {
+          const error = document.createElement("div");
+          error.className = "error";
+          error.textContent = item.error_message;
+          status.append(error);
+        }
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+        if (item.status === "sent" || item.status === "delivered") {
+          actions.append(
+            actionButton("Доставлено", function () { sendHook(item.id, "delivered"); }),
+            actionButton("Открыто", function () { sendHook(item.id, "opened"); })
+          );
+        }
+        if (item.status === "sent") {
+          actions.append(actionButton("Отказ", function () { sendHook(item.id, "bounced"); }));
+        }
+        if (item.status === "dead") {
+          actions.append(actionButton("Разобрать снова", function () { replay(item.id); }));
+        }
+        status.append(actions);
+        row.append(status);
+        table.append(row);
+      });
+      logRoot.replaceChildren(items.length ? table : document.createTextNode("Журнал пуст."));
+    }
+
+    async function refreshDesk() {
+      const bag = headers(false);
+      const [stats, logs] = await Promise.all([
+        fetch("/stats", {headers: bag}).then(readJson),
+        fetch("/notifications?limit=20", {headers: bag}).then(readJson)
+      ]);
+      renderStats(stats);
+      renderLogs(logs.items);
+      document.querySelector("#log-meta").textContent = logs.items.length + " последних";
+    }
+
+    async function connect() {
+      note.textContent = "";
+      setBusy(false);
+      try {
+        const bag = headers(false);
+        const [templateBody, channelBody] = await Promise.all([
+          fetch("/templates", {headers: bag}).then(readJson),
+          fetch("/channels", {headers: bag}).then(readJson)
+        ]);
+        templates = templateBody.items;
+        channels = channelBody.items;
+        channelSelect.replaceChildren();
+        channels.forEach(function (item) {
+          const option = document.createElement("option");
+          option.value = item.channel;
+          option.textContent = item.title + " · " + item.rate_limit_per_minute + "/мин · " + item.cost_units;
+          channelSelect.append(option);
+        });
+        const push = channels.find(function (item) { return item.channel === "push"; });
+        if (push) channelSelect.value = "push";
+        fillTemplates();
+        setBusy(true);
+        await refreshDesk();
+        note.textContent = "Каналы загружены.";
+      } catch (error) {
+        note.textContent = String(error.message || error);
+      }
+    }
+
+    async function sendHook(id, status) {
+      try {
+        await fetch("/webhooks/provider", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({notification_id: id, status: status})
+        }).then(readJson);
+        await refreshDesk();
+      } catch (error) {
+        note.textContent = String(error.message || error);
+      }
+    }
+
+    async function replay(id) {
+      try {
+        await fetch("/notifications/" + id + "/replay", {
+          method: "POST",
+          headers: headers(false)
+        }).then(readJson);
+        await refreshDesk();
+      } catch (error) {
+        note.textContent = String(error.message || error);
+      }
+    }
+
+    document.querySelector("#connect").addEventListener("click", connect);
+    channelSelect.addEventListener("change", fillTemplates);
+    templateSelect.addEventListener("change", showTemplate);
+    document.querySelector("#reload-log").addEventListener("click", function () {
+      refreshDesk().catch(function (error) {
+        note.textContent = String(error.message || error);
+      });
+    });
+    document.querySelector("#desk").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const send = document.querySelector("#send");
+      send.disabled = true;
+      try {
+        const data = JSON.parse(document.querySelector("#payload").value || "{}");
+        const idem = document.querySelector("#idem").value.trim();
+        const response = await fetch("/notifications", {
+          method: "POST",
+          headers: headers(false),
+          body: JSON.stringify({
+            channel: channelSelect.value,
+            recipient: document.querySelector("#recipient").value,
+            template_id: templateSelect.value,
+            data: data,
+            idempotency_key: idem || null,
+            simulate_failure: document.querySelector("#simulate").checked
+          })
+        }).then(readJson);
+        result.textContent = JSON.stringify(response, null, 2);
+        await refreshDesk();
+        for (let i = 0; i < 8; i += 1) {
+          await new Promise(function (resolve) { setTimeout(resolve, 700); });
+          const fresh = await fetch("/notifications/" + response.id, {headers: headers(false)}).then(readJson);
+          result.textContent = JSON.stringify(fresh, null, 2);
+          await refreshDesk();
+          if (fresh.status !== "accepted" && fresh.status !== "sending") break;
+        }
+      } catch (error) {
+        result.textContent = String(error.message || error);
+      } finally {
+        send.disabled = false;
+      }
+    });
   </script>
 </body>
 </html>
